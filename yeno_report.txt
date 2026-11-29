@@ -1,0 +1,151 @@
+Bug Bounty Report: YeNo Markets (yeno.market)
+Date: 2026-11-29 (WIB)
+Reporter: Fikri Aziz Fadzoli
+Contact: fyk.faf@gmail.com
+
+========================================
+SCOPE
+========================================
+Target: yeno.market / api.yeno.trade / admin.yeno.trade
+Program: YeNo Markets $10,000 USDC/USDT security bounty
+(bounty announcement: https://x.com/YeNoMarkets/status/2126677303245918631)
+Report channel: admin@yeno.market, security@yeno.market
+
+In-scope assets tested:
+- https://yeno.market (SPA bundle)
+- https://admin.yeno.trade (admin SPA bundle)
+- https://api.yeno.trade (RPC endpoints used by the exposed keys only)
+
+Testing was read-only against the RPC providers: eth_chainId / eth_blockNumber /
+getHealth. No transaction, no contract interaction, no user data accessed.
+
+========================================
+FINDINGS SUMMARY
+========================================
+Total findings: 1
+- MEDIUM: 1 (Hardcoded, unauthenticated QuickNode RPC credentials for 5 EVM
+  chains shipped in the public production JavaScript bundles)
+
+========================================
+MEDIUM-01: Hardcoded QuickNode RPC credentials exposed in public production bundles
+========================================
+Severity: MEDIUM
+CWE-798: Use of Hard-coded Credentials
+CWE-200: Exposure of Sensitive Information
+CVSS 3.1: 5.3 (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L)
+CVSS 4.0: 6.9 (AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N)
+
+Affected assets:
+- https://yeno.market/assets/index-*.js (public production bundle, 2.2 MB)
+- https://admin.yeno.trade/assets/index-DxJsXcws.js (public admin bundle)
+
+Description:
+The production front-end bundles embed full QuickNode HTTP RPC endpoints,
+including the per-project authentication token in the URL path, for five EVM
+networks (Base, Ethereum mainnet, Polygon, Arbitrum One, BNB Smart Chain).
+Both the user-facing application bundle and the admin panel bundle contain the
+same five sets of credentials.
+
+The bundle is served unauthenticated to every visitor. There is no origin
+referer restriction, no allowlist and no per-client authentication in front of
+these endpoints: any party that downloads the JavaScript can use YeNo's paid
+QuickNode subscription directly.
+
+Exposed endpoints (tokens included, as found in the bundle):
+
+  Base mainnet
+  https://ancient-lingering-scion.base-mainnet.quiknode.pro/5b9caadcad2e889386dfabe8b136ee2e7f4cb899/
+  -> {"jsonrpc":"2.0","id":1,"result":"0x2105"}
+
+  Ethereum mainnet
+  https://practical-sleek-tab.ethereum-mainnet.quiknode.pro/838c98a52b0ee62193d2504e66dcc708a42d624d/
+  -> {"jsonrpc":"2.0","id":1,"result":"0x1"}
+
+  Polygon mainnet
+  https://necessary-special-resonance.matic.quiknode.pro/629c6e1ba318168d085a5936a1fddcd187224fae/
+  -> {"jsonrpc":"2.0","id":1,"result":"0x89"}
+
+  Arbitrum One
+  https://proportionate-chaotic-aura.arbitrum-mainnet.quiknode.pro/9125d81625cdfba8545add24b86311878ac27982/
+  -> {"jsonrpc":"2.0","id":1,"result":"0xa4b1"}
+
+  BNB Smart Chain
+  https://clean-holy-mound.bsc.quiknode.pro/a5ac16586af5ba1eb0b8844acc1ffc7cc30d79ae/
+  -> {"jsonrpc":"2.0","id":1,"result":"0x38"}
+
+None of the calls above required a cookie, API key header, Origin allowlisting
+or Referer. Results are live mainnet chain IDs; the same request with
+eth_blockNumber returns the current block.
+
+Evidence (as extracted from the live production bundle):
+$ curl -s https://yeno.market/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js'
+assets/index-DxJsXcws.js
+$ curl -s https://yeno.market/assets/<bundle>.js | grep -oE \
+    'https://[a-z0-9-]+\.(base-mainnet|ethereum-mainnet|matic|arbitrum-mainnet|bsc)\.quiknode\.pro/[a-f0-9]+/?' \
+    | sort -u
+(all five URLs listed above)
+
+The same five URLs are present in
+https://admin.yeno.trade/assets/index-DxJsXcws.js (admin panel bundle, also
+public).
+
+Reproduction steps:
+1. Download any current production bundle from https://yeno.market/.
+2. grep the bundle for "quiknode.pro". Five endpoints with inline tokens appear.
+3. Call any of them directly, e.g.:
+   curl -s -X POST -H 'Content-Type: application/json' \
+     --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' \
+     'https://ancient-lingering-scion.base-mainnet.quiknode.pro/5b9caadcad2e889386dfabe8b136ee2e7f4cb899/'
+   -> {"jsonrpc":"2.0","id":1,"result":"0x2105"}
+4. Repeat for the other four networks. All respond without any restriction.
+
+Impact:
+- The five endpoints are billed to YeNo's QuickNode plan. Any third party can
+  use them as free, high-throughput archive/RPC access at YeNo's expense
+  (compute units, egress, per-method billing).
+- Because the keys are shared by all YeNo users, quota exhaustion or provider
+  rate-limiting/blacklisting caused by abusive third-party traffic degrades the
+  application itself: EVM deposit, withdraw, balance and transfer-status flows
+  depend on these same RPC endpoints. A sustained abuse campaign is a
+  cheap availability attack on those flows.
+- The same credentials are duplicated in the admin panel bundle, so rotating the
+  user bundle alone is insufficient.
+- No user data, session, or funds are exposed by this finding; it is an
+  infrastructure-credential and availability issue (hence Medium, not High).
+
+Related observation (not claimed as part of this finding):
+The same bundles also contain a Helius Solana RPC URL with an embedded
+api-key. During testing that key returned HTTP 401 (already revoked or
+restricted), so it is reported only as stale-credential hygiene. If the key is
+still present in the current build it should be removed as well.
+
+Remediation:
+1. Rotate all five QuickNode endpoints/keys immediately; treat them as public
+   since they shipped in production bundles. Rotate the Helius key too if it is
+   still referenced.
+2. Stop shipping RPC credentials to browsers. Proxy JSON-RPC through
+   api.yeno.trade (server-side key, per-user or per-IP rate limits, method
+   allowlist) or move to a client-side provider that issues scoped,
+   origin-restricted keys (e.g. QuickNode's origin/referrer restrictions, or a
+   provider with per-app IDs designed for public consumption).
+3. Purge the credentials from the admin panel bundle as well; the admin bundle
+   is served publicly and should not carry infrastructure secrets.
+4. Add a CI step that greps built assets for credential patterns
+   (quiknode.pro tokens, helius api-key, alchemy/infura keys, AWS keys,
+   private keys) and fails the build on a hit.
+5. Monitor QuickNode usage dashboards for traffic originating outside your
+   front-end; alerts on CU spikes will catch future abuse early.
+
+Proof of Concept:
+See yeno_poc_medium01.sh
+
+========================================
+DISCLOSURE NOTES
+========================================
+- Testing was limited to read-only RPC calls (eth_chainId) against the exposed
+  endpoints. No state-changing requests, no transactions, no user accounts or
+  user data were touched in the course of this finding.
+- Happy to provide full request/response logs or a fresh verification run on
+  request. Public reference copy of this report and the PoC:
+  https://github.com/smadavv-airdrop/yeno-bugbounty
+- Reported in good faith under the YeNo Markets bounty program.
