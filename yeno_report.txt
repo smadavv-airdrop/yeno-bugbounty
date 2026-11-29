@@ -9,7 +9,8 @@ SCOPE
 Target: yeno.market / api.yeno.trade / admin.yeno.trade
 Program: YeNo Markets $10,000 USDC/USDT security bounty
 (bounty announcement: https://x.com/YeNoMarkets/status/2126677303245918631)
-Report channel: admin@yeno.market, security@yeno.market
+Report channel: admin@yeno.market (delivered 2026-11-29 10:01 WIB), support@yeno.market (published in-app support alias)
+Note: security@yeno.market does not exist; Gmail DSN hard bounce 550 on 2026-11-29.
 
 In-scope assets tested:
 - https://yeno.market (SPA bundle)
@@ -149,3 +150,5 @@ DISCLOSURE NOTES
   request. Public reference copy of this report and the PoC:
   https://github.com/smadavv-airdrop/yeno-bugbounty
 - Reported in good faith under the YeNo Markets bounty program.
+- security@yeno.market returned a hard bounce (address not found) on 2026-11-29,
+  so delivery was retried to the published support@yeno.market alias.
